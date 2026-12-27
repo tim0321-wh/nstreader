@@ -1,0 +1,135 @@
+name: Build NookReader APK (API 7)
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          packages: ''
+
+      - name: Install Android API 7 & Build-Tools
+        run: |
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager "platforms;android-7" "build-tools;34.0.0"
+
+      - name: Generate monochrome launcher icon (API 7 PNG)
+        run: |
+          mkdir -p res/drawable-mdpi
+          python3 - << 'PY'
+          import struct, zlib
+          w = h = 48
+          rows = []
+          for y in range(h):
+              row = bytearray([0])
+              for x in range(w):
+                  dx = min(x, w - 1 - x)
+                  dy = min(y, h - 1 - y)
+                  corner = (x < 8 and y < 8 and (x - 8)**2 + (y - 8)**2 > 64) or \
+                           (x >= w - 8 and y < 8 and (x - (w - 9))**2 + (y - 8)**2 > 64) or \
+                           (x < 8 and y >= h - 8 and (x - 8)**2 + (y - (h - 9))**2 > 64) or \
+                           (x >= w - 8 and y >= h - 8 and (x - (w - 9))**2 + (y - (h - 9))**2 > 64)
+                  if corner:
+                      row += bytes([255, 255, 255, 0])
+                  else:
+                      border = dx < 3 or dy < 3
+                      book = (11 <= x <= 36 and 13 <= y <= 34 and (y in (13, 14, 33, 34) or x in (11, 12, 23, 24, 35, 36)))
+                      lines = (y in (19, 24, 28) and ((15 <= x <= 20) or (27 <= x <= 32)))
+                      c = 0 if (border or book or lines) else 255
+                      row += bytes([c, c, c, 255])
+              rows.append(bytes(row))
+          raw = b"".join(rows)
+          def chunk(t, d):
+              return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xffffffff)
+          ihdr = struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0)
+          png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b"")
+          with open("res/drawable-mdpi/ic_launcher.png", "wb") as f:
+              f.write(png)
+          PY
+
+      - name: Compile, Dex, Align & Sign (v1 JAR for Android 2.1)
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          BT="$SDK/build-tools/34.0.0"
+          ANDROID_JAR="$SDK/platforms/android-7/android.jar"
+
+          rm -rf build
+          mkdir -p build/rescomp build/gen build/classes build/dex build/out
+
+          "$BT/aapt2" compile --dir res -o build/rescomp/res.zip
+          "$BT/aapt2" link \
+            -I "$ANDROID_JAR" \
+            --manifest AndroidManifest.xml \
+            --min-sdk-version 7 \
+            --target-sdk-version 7 \
+            --java build/gen \
+            -o build/unsigned.apk \
+            build/rescomp/res.zip
+
+          find src build/gen -name '*.java' > build/sources.txt
+          javac -encoding UTF-8 -Xlint:-options -source 1.8 -target 1.8 \
+            -bootclasspath "$ANDROID_JAR" \
+            -d build/classes \
+            @build/sources.txt
+
+          CLASSES=$(find build/classes -name '*.class')
+          "$BT/d8" --release --min-api 7 \
+            --lib "$ANDROID_JAR" \
+            --output build/dex \
+            $CLASSES
+
+          python3 - << 'PY'
+          import zipfile
+          with zipfile.ZipFile("build/unsigned.apk", "a", compression=zipfile.ZIP_DEFLATED) as zf:
+              zf.write("build/dex/classes.dex", "classes.dex")
+          PY
+
+          "$BT/zipalign" -f 4 build/unsigned.apk build/aligned.apk
+
+          keytool -genkeypair \
+            -keystore build/nookreader.jks \
+            -storepass android \
+            -keypass android \
+            -alias nookreader \
+            -keyalg RSA \
+            -keysize 2048 \
+            -sigalg SHA1withRSA \
+            -validity 10000 \
+            -dname "CN=NookReader, OU=Dev, O=Local, C=RU"
+
+          "$BT/apksigner" sign \
+            --ks build/nookreader.jks \
+            --ks-pass pass:android \
+            --key-pass pass:android \
+            --ks-key-alias nookreader \
+            --min-sdk-version 7 \
+            --v1-signing-enabled true \
+            --v2-signing-enabled false \
+            --v3-signing-enabled false \
+            --out build/out/NookReader.apk \
+            build/aligned.apk
+
+          "$BT/apksigner" verify --verbose build/out/NookReader.apk
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: NookReader-APK
+          path: build/out/NookReader.apk
