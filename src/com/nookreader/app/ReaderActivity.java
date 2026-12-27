@@ -135,11 +135,9 @@ public class ReaderActivity extends Activity {
         }
 
         boolean isNext = (keyCode == NOOK_KEY_TOP_LEFT || keyCode == NOOK_KEY_TOP_RIGHT
-                || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN || keyCode == KeyEvent.KEYCODE_DPAD_RIGHT
-                || keyCode == KeyEvent.KEYCODE_PAGE_DOWN);
+                || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN || keyCode == KeyEvent.KEYCODE_DPAD_RIGHT);
         boolean isPrev = (keyCode == NOOK_KEY_BOTTOM_LEFT || keyCode == NOOK_KEY_BOTTOM_RIGHT
-                || keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_DPAD_LEFT
-                || keyCode == KeyEvent.KEYCODE_PAGE_UP);
+                || keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_DPAD_LEFT);
 
         if (isNext || isPrev) {
             if (currentOverlay == OVERLAY_NONE) {
